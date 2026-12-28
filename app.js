@@ -13,6 +13,69 @@
     var hit = {};
     ALL.forEach(function (a) { hit[a.kategori] = (hit[a.kategori] || 0) + 1; a._no = hit[a.kategori]; });
   })();
+  /* ---------- Indeks bersama: tahap penyelesaian dan perubahan kolom ---------- */
+  var IDX = {}, idxGagal = null, SEL = 'SELESAI';
+  var UBAH_FIELD = ['ringkasan', 'kode_list', 'jenis', 'status', 'alamat', 'kabupaten', 'provinsi',
+    'luas_tanah', 'luas_bangunan', 'nop', 'waker', 'lat', 'lng', 'dokumen'];
+  function terapkanIndeks(a) {
+    if (!a._asli) {
+      a._asli = {};
+      UBAH_FIELD.forEach(function (k) { a._asli[k] = a[k]; });
+      a._asliKode = a.kode; a._asliPerkiraan = a.perkiraan;
+    }
+    var x = IDX[a.id] || {}, f = x.f || {};
+    var bawaan = a.tahap_awal === 'selesai' ? 'selesai' : 'belum';
+    a.tahap = (x.t ? x.t : bawaan) === 'selesai' ? 'selesai' : 'belum';
+    a.bentuk = x.b || ''; a.selesaiW = x.w || ''; a.selesaiP = x.p || '';
+    a.ubah = {};
+    UBAH_FIELD.forEach(function (k) {
+      if (f[k] !== undefined && f[k] !== null && f[k] !== '') { a[k] = f[k]; a.ubah[k] = true; }
+      else a[k] = a._asli[k];
+    });
+    a.kode = (a.kode_list && a.kode_list[0]) || a._asliKode;
+    a.perkiraan = (f.lat !== undefined || f.lng !== undefined) ? false : a._asliPerkiraan;
+    if (a.lat != null) a.lat = parseFloat(a.lat);
+    if (a.lng != null) a.lng = parseFloat(a.lng);
+  }
+  function muatIndeks() {
+    if (!window.ASET_UPDATES) { ALL.forEach(terapkanIndeks); return Promise.resolve(); }
+    return window.ASET_UPDATES.list('_index').then(function (rows) {
+      IDX = {};
+      (rows || []).forEach(function (r) {
+        var d = r.data || {};
+        if (d.k !== 'aset' || !d.id) return;
+        IDX[d.id] = { t: d.t || 'belum', b: d.b || '', w: d.w || '', p: d.p || '', f: d.f || {} };
+      });
+      ALL.forEach(terapkanIndeks);
+    }).catch(function (e) {
+      idxGagal = e; ALL.forEach(terapkanIndeks);
+    });
+  }
+  /* simpan satu baris indeks untuk satu aset */
+  function tulisIndeks(a, ubahan) {
+    var x = IDX[a.id] || {};
+    var baru = {
+      k: 'aset', id: a.id,
+      t: ubahan.t !== undefined ? ubahan.t : (x.t || 'belum'),
+      b: ubahan.b !== undefined ? ubahan.b : (x.b || ''),
+      w: ubahan.w !== undefined ? ubahan.w : (x.w || ''),
+      p: ubahan.p !== undefined ? ubahan.p : (x.p || ''),
+      f: ubahan.f !== undefined ? ubahan.f : (x.f || {})
+    };
+    var bawaan = a.tahap_awal === 'selesai' ? 'selesai' : 'belum';
+    var kosong = baru.t === bawaan && !baru.b && !Object.keys(baru.f).length;
+    return window.ASET_UPDATES.ganti('_index',
+      function (d) { return d && d.k === 'aset' && d.id === a.id; },
+      kosong ? null : baru
+    ).then(function () {
+      if (kosong) delete IDX[a.id];
+      else IDX[a.id] = { t: baru.t, b: baru.b, w: baru.w, p: baru.p, f: baru.f };
+      terapkanIndeks(a);
+      gambarTabs();
+    });
+  }
+  function jmlSelesai() { return ALL.filter(function (a) { return a.tahap === 'selesai'; }).length; }
+
   var STATUS = {
     'Usul Lelang': '#c2410c',
     'PSP': '#2563eb',
@@ -27,9 +90,18 @@
     'AYDA': '#7c3aed',
     'Eks BHS': '#0f766e',
     'Perjanjian No. 131/2004': '#b45309',
-    'Tanpa Keterangan': '#5b6472'
+    'Tanpa Keterangan': '#5b6472',
+    'Pemantapan BMD': '#15803D',
+    'Pemantapan BMN': '#1d4ed8',
+    'Pelepasan ke Pihak Ketiga': '#7c3aed',
+    'Keluar dari Daftar': '#0f766e',
+    'Selesai Keadaan Tertentu': '#4b5563',
+    'Selesai Sebagian': '#b45309',
+    'Belum Selesai': '#be123c'
   };
-  var STATUS_FULL = { 'PSP': 'PSP (Penetapan Status Penggunaan)', 'Serah Kelola LMAN': 'Serah Kelola LMAN' };
+  var STATUS_FULL = { 'PSP': 'PSP (Penetapan Status Penggunaan)', 'Serah Kelola LMAN': 'Serah Kelola LMAN',
+    'Pemantapan BMD': 'Pemantapan status menjadi BMD', 'Pemantapan BMN': 'Pemantapan status menjadi BMN',
+    'Keluar dari Daftar': 'Pengeluaran dari daftar ABMA/T' };
   var $ = function (s) { return document.querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var norm = function (s) { return String(s || '').toLowerCase(); };
@@ -42,29 +114,44 @@
   var kat = KAT_KEYS[0];
   $('#instansi').textContent = DATA.meta.instansi;
   $('#periode').textContent = 'Periode ' + DATA.meta.periode;
-  $('#kat-tabs').innerHTML = KAT_KEYS.map(function (k) {
-    var n = ALL.filter(function (a) { return a.kategori === k; }).length;
-    return '<a href="#' + k.toLowerCase() + '" class="kat-tab" data-kat="' + k + '" role="tab">' + esc(KAT[k].label) + ' <span>' + n + '</span></a>';
-  }).join('');
+  KAT[SEL] = { label: 'Aset Selesai', judul: 'Aset Properti yang Telah Selesai' };
+  var TAB_KEYS = KAT_KEYS.concat([SEL]);
+  function anggota(k) {
+    return k === SEL
+      ? ALL.filter(function (a) { return a.tahap === 'selesai'; })
+      : ALL.filter(function (a) { return a.kategori === k && a.tahap !== 'selesai'; });
+  }
+  function gambarTabs() {
+    $('#kat-tabs').innerHTML = TAB_KEYS.map(function (k) {
+      return '<a href="#' + k.toLowerCase() + '" class="kat-tab' + (k === SEL ? ' kat-sel' : '') + (k === kat ? ' on' : '') +
+        '" data-kat="' + k + '" role="tab">' + esc(KAT[k].label) + ' <span>' + anggota(k).length + '</span></a>';
+    }).join('');
+  }
 
   function judulKategori() {
     $('#judul').textContent = KAT[kat].judul;
     $('#foot').textContent = 'Sumber: ' + KAT[kat].judul + ', ' + DATA.meta.periode + ' — ' + DATA.meta.instansi + '. Peta © OpenStreetMap.';
   }
+  var SINGKAT = { 'Bali': 'Bali', 'Nusa Tenggara Barat': 'NTB', 'Nusa Tenggara Timur': 'NTT' };
   function ringkasKategori() {
     var bidang = ASET.reduce(function (n, a) { return n + a.kode_list.length; }, 0);
-    var nb = ASET.filter(function (a) { return a.provinsi === 'Bali'; }).length;
-    var nn = ASET.filter(function (a) { return a.provinsi === 'Nusa Tenggara Barat'; }).length;
-    $('#summary').innerHTML = [
-      [ASET.length, 'Profil aset'], [bidang, 'Bidang aset'],
-      [nb, 'Profil di Bali'], [nn, 'Profil di NTB']
-    ].map(function (x) { return '<div class="stat"><b>' + x[0] + '</b><span>' + x[1] + '</span></div>'; }).join('');
+    /* dua provinsi terbanyak pada kategori yang sedang dibuka */
+    var hit = {};
+    ASET.forEach(function (a) { hit[a.provinsi] = (hit[a.provinsi] || 0) + 1; });
+    var prov = Object.keys(hit).sort(function (x, y) { return hit[y] - hit[x]; }).slice(0, 2);
+    var kotak = [[ASET.length, 'Profil aset'], [bidang, 'Bidang aset']];
+    prov.forEach(function (x) { kotak.push([hit[x], 'Profil di ' + (SINGKAT[x] || x)]); });
+    while (kotak.length < 4) kotak.push([0, 'Profil di –']);
+    $('#summary').innerHTML = kotak.map(function (x) {
+      return '<div class="stat"><b>' + x[0] + '</b><span>' + esc(x[1]) + '</span></div>';
+    }).join('');
   }
-  function setKategori(k) {
+  function setKategori(k, paksa) {
     if (!KAT[k]) k = KAT_KEYS[0];
-    var changed = k !== kat || !ASET.length;
+    var changed = paksa || k !== kat || !ASET.length;
     kat = k;
-    ASET = ALL.filter(function (a) { return a.kategori === k; });
+    ASET = anggota(k);
+    gambarTabs();
     Array.prototype.forEach.call(document.querySelectorAll('.kat-tab'), function (t) {
       var on = t.dataset.kat === k; t.classList.toggle('on', on); t.setAttribute('aria-selected', on);
     });
@@ -101,21 +188,90 @@
     });
   }
 
-  function renderList() {
+  function shortArea(v) {
+    v = clean(v);
+    var m = String(v).match(/^[\d.,]+\s*m²/);
+    return m ? m[0] : (v.length > 18 ? '–' : v);
+  }
+  function kepalaTabel() {
+    var th = $('#kepala'); if (!th) return;
+    th.innerHTML = '<tr><th class="c-no">No</th><th>Aset</th><th>Kabupaten/Kota</th>' +
+      '<th class="c-num">Luas tanah</th><th class="c-num">Luas bangunan</th><th>Status</th><th class="c-go" aria-hidden="true"></th></tr>';
+  }
+  function aturWadahTabel() {
+    var sel = kat === SEL;
+    $('#table-wrap').hidden = petaAktif || sel;
+    $('#tabel-selesai').hidden = petaAktif || !sel;
+  }
+  function barisAset(a, no) {
+    return '<td class="c-no">' + no + '</td>' +
+      '<td><div class="a-code">' + esc(a.kode) + '</div><div class="a-name">' + esc(a.nama) + '</div><div class="a-addr">' + esc(a.alamat) + '</div></td>';
+  }
+  /* ---------- Tab Aset Selesai: satu tabel untuk tiap kategori ---------- */
+  function renderSelesai() {
     var list = filtered();
-    $('#count').textContent = list.length === ASET.length ? 'Menampilkan semua ' + ASET.length + ' profil aset. Klik baris untuk melihat detail.' : list.length + ' dari ' + ASET.length + ' profil aset';
-    if (!list.length) { $('#rows').innerHTML = '<tr><td colspan="7" class="empty">Tidak ada aset yang cocok.</td></tr>'; return; }
-    var html = '', prov = null, no = 0;
+    $('#count').textContent = !ASET.length
+      ? 'Belum ada aset yang ditandai selesai.'
+      : (list.length === ASET.length
+        ? 'Menampilkan semua ' + ASET.length + ' aset selesai, dipisah per kategori. Klik baris untuk melihat detail.'
+        : list.length + ' dari ' + ASET.length + ' aset selesai');
+    $('#tabel-selesai').innerHTML = KAT_KEYS.map(function (k) {
+      var baris = list.filter(function (a) { return a.kategori === k; });
+      var abmat = k === 'ABMAT';
+      var kepala = abmat
+        ? '<tr><th class="c-no">No</th><th>Aset</th><th>Lokasi</th><th class="c-num">Luas tanah</th>' +
+          '<th>Nomor keputusan</th><th>Cara penyelesaian</th><th class="c-go" aria-hidden="true"></th></tr>'
+        : '<tr><th class="c-no">No</th><th>Aset</th><th>Kabupaten/Kota</th><th>Bentuk penyelesaian</th>' +
+          '<th>Tanggal selesai</th><th>Status</th><th class="c-go" aria-hidden="true"></th></tr>';
+      var isi = baris.map(function (a, i) {
+        return '<tr class="row" tabindex="0" data-id="' + a.id + '">' + barisAset(a, i + 1) +
+          '<td class="m-kab">' + esc(a.kabupaten) + '</td>' +
+          (abmat
+            ? '<td class="c-num" data-label="Luas">' + esc(shortArea(a.luas_tanah)) + '</td>' +
+              '<td data-label="Keputusan"><div>' + esc(a.kmk || '-') + '</div>' +
+              (a.kmk_tgl && a.kmk_tgl !== '-' ? '<div class="a-addr">' + esc(a.kmk_tgl) + '</div>' : '') + '</td>' +
+              '<td data-label="Cara">' + esc(a.cara || '-') + '</td>'
+            : '<td data-label="Bentuk">' + (a.bentuk ? esc(a.bentuk) : '<span class="kosong">belum diisi</span>') + '</td>' +
+              '<td data-label="Selesai">' + esc(a.selesaiW ? tglIndo(a.selesaiW).split(',')[0] : '–') + '</td>' +
+              '<td class="m-st">' + status(a) + '</td>') +
+          '<td class="c-go">›</td></tr>';
+      }).join('');
+      return '<section class="sel-tabel"><h3>' + esc(labelKat(k)) +
+        ' <span>' + baris.length + ' aset selesai</span></h3>' +
+        (baris.length
+          ? '<div class="table-wrap"><table><thead>' + kepala + '</thead><tbody>' + isi + '</tbody></table></div>'
+          : '<p class="sel-kosong">Belum ada aset ' + esc(labelKat(k)) + ' yang ditandai selesai.</p>') +
+        '</section>';
+    }).join('');
+  }
+  function renderList() {
+    aturWadahTabel();
+    if (kat === SEL) {
+      renderSelesai();
+      if (petaAktif && petaSiap) { ringkasPeta(); petaMuat(); }
+      return;
+    }
+    var list = filtered();
+    $('#count').textContent = !ASET.length
+      ? 'Belum ada aset pada kategori ini.'
+      : (list.length === ASET.length
+        ? 'Menampilkan semua ' + ASET.length + ' profil aset. Klik baris untuk melihat detail.'
+        : list.length + ' dari ' + ASET.length + ' profil aset');
+    kepalaTabel();
+    if (!list.length) {
+      $('#rows').innerHTML = '<tr><td colspan="7" class="empty">Tidak ada aset yang cocok.</td></tr>';
+      if (petaAktif && petaSiap) { ringkasPeta(); petaMuat(); }
+      return;
+    }
+    var html = '', grup = null, no = 0;
     list.forEach(function (a) {
-      if (a.provinsi !== prov) {
-        prov = a.provinsi; no = 0;
-        var n = list.filter(function (x) { return x.provinsi === prov; }).length;
-        html += '<tr class="group"><td colspan="7">Provinsi ' + esc(prov) + ' · ' + n + ' profil</td></tr>';
+      if (a.provinsi !== grup) {
+        grup = a.provinsi; no = 0;
+        var n = list.filter(function (x) { return x.provinsi === grup; }).length;
+        html += '<tr class="group"><td colspan="7">Provinsi ' + esc(grup) + ' · ' + n + ' profil</td></tr>';
       }
       no++;
-      html += '<tr class="row" tabindex="0" data-id="' + a.id + '">' +
-        '<td class="c-no">' + no + '</td>' +
-        '<td><div class="a-code">' + esc(a.kode) + '</div><div class="a-name">' + esc(a.nama) + '</div><div class="a-addr">' + esc(a.alamat) + '</div></td>' +
+      html += '<tr class="row" tabindex="0" data-id="' + a.id + '">' + barisAset(a, no) +
         '<td class="m-kab">' + esc(a.kabupaten) + '</td>' +
         '<td class="c-num" data-label="Tanah">' + esc(shortArea(a.luas_tanah)) + '</td>' +
         '<td class="c-num" data-label="Bangunan">' + esc(shortArea(a.luas_bangunan)) + '</td>' +
@@ -125,13 +281,8 @@
     $('#rows').innerHTML = html;
     if (petaAktif && petaSiap) { ringkasPeta(); petaMuat(); }
   }
-  function shortArea(v) {
-    v = clean(v);
-    var m = String(v).match(/^[\d.,]+\s*m²/);
-    return m ? m[0] : (v.length > 18 ? '–' : v);
-  }
-  $('#rows').addEventListener('click', function (e) { var r = e.target.closest('tr.row'); if (r) go(r.dataset.id); });
-  $('#rows').addEventListener('keydown', function (e) { var r = e.target.closest('tr.row'); if (r && e.key === 'Enter') go(r.dataset.id); });
+  $('#view-list').addEventListener('click', function (e) { var r = e.target.closest('tr.row'); if (r) go(r.dataset.id); });
+  $('#view-list').addEventListener('keydown', function (e) { var r = e.target.closest('tr.row'); if (r && e.key === 'Enter') go(r.dataset.id); });
 
   /* Routing: #ppa / #bppn = daftar per kategori, #<id aset> = detail */
   var listScroll = 0;
@@ -143,12 +294,12 @@
     var h = decodeURIComponent(location.hash.slice(1));
     var a = ALL.find(function (x) { return x.id === h; });
     if (a) {
-      setKategori(a.kategori);
+      setKategori(a.tahap === 'selesai' ? SEL : a.kategori);
       $('#view-list').hidden = true; $('#view-detail').hidden = false;
       renderDetail(a); window.scrollTo(0, 0);
       document.title = a.nama + ' · Profil Aset';
     } else {
-      var k = KAT_KEYS.filter(function (x) { return x.toLowerCase() === h.toLowerCase(); })[0] || kat;
+      var k = TAB_KEYS.filter(function (x) { return x.toLowerCase() === h.toLowerCase(); })[0] || kat;
       var wasDetail = !$('#view-detail').hidden;
       setKategori(k);
       $('#view-detail').hidden = true; $('#view-list').hidden = false;
@@ -160,7 +311,7 @@
 
 
   /* ---------- Peta sebaran seluruh aset (PPA, BPPN, BDL dalam satu peta) ---------- */
-  var WARNA_KAT = { PPA: '#1D4ED8', BPPN: '#EAB308', BDL: '#15803D' };
+  var WARNA_KAT = { PPA: '#1D4ED8', BPPN: '#EAB308', BDL: '#15803D', ABMAT: '#B45309' };
   var bigMap = null, bigLayer = null, petaAktif = false, petaIsi = [], petaSiap = false;
   var petaKat = {}, pilihAset = null;
   KAT_KEYS.forEach(function (k) { petaKat[k] = true; });
@@ -314,8 +465,9 @@
   });
 
   /* ---------- Isi peta, legenda, dan keterangan ---------- */
+  function petaAktifAset() { return ALL.filter(function (a) { return a.tahap !== 'selesai'; }); }
   function petaSumber() {
-    return filtered(ALL).filter(function (a) { return petaKat[a.kategori] !== false; });
+    return filtered(petaAktifAset()).filter(function (a) { return petaKat[a.kategori] !== false; });
   }
   function petaMuat() {
     var list = petaSumber();
@@ -325,9 +477,11 @@
     var tanpa = list.length - petaIsi.length;
     var info = $('#map-info');
     if (info) {
+      var ns = jmlSelesai();
       info.textContent = petaIsi.length + ' aset tampil di peta' +
         (kira ? ', ' + kira + ' di antaranya titik perkiraan dari alamat' : '') +
         (tanpa ? '. ' + tanpa + ' aset belum punya koordinat' : '') +
+        (ns ? '. ' + ns + ' aset yang sudah selesai tidak ditampilkan di peta' : '') +
         '. Klik pin untuk melihat ringkasannya.';
     }
     gambarLegenda();
@@ -335,9 +489,11 @@
   }
   function gambarLegenda() {
     var leg = $('#map-legend'); if (!leg) return;
-    var dasar = filtered(ALL);
+    var dasar = filtered(petaAktifAset());
     leg.innerHTML = KAT_KEYS.map(function (k) {
       var n = dasar.filter(function (a) { return a.kategori === k && a.lat != null; }).length;
+      var ada = ALL.filter(function (a) { return a.kategori === k && a.lat != null; }).length;
+      if (!ada) return '';
       return '<label class="kat-cek"><input type="checkbox" data-kat="' + k + '"' + (petaKat[k] !== false ? ' checked' : '') + '>' +
         '<span class="kat-pin" style="background:' + warnaKat(k) + '"></span>' +
         esc(labelKat(k)) + ' <b>' + n + '</b></label>';
@@ -354,9 +510,10 @@
     bigMap.fitBounds(L.latLngBounds(petaIsi.map(function (a) { return [a.lat, a.lng]; })).pad(0.12), { maxZoom: 15 });
   }
   function ringkasPeta() {
-    var dasar = filtered(ALL);
-    var kotak = [['<b>' + dasar.length + '</b><span>Total profil aset</span>', 'var(--navy)']];
+    var dasar = filtered(petaAktifAset());
+    var kotak = [['<b>' + dasar.length + '</b><span>Aset aktif dari ' + ALL.length + ' profil</span>', 'var(--navy)']];
     KAT_KEYS.forEach(function (k) {
+      if (!ALL.filter(function (a) { return a.kategori === k && a.lat != null; }).length) return;
       kotak.push(['<b>' + dasar.filter(function (a) { return a.kategori === k; }).length + '</b><span>' + esc(labelKat(k)) + '</span>', warnaKat(k)]);
     });
     $('#summary').innerHTML = kotak.map(function (x) {
@@ -365,7 +522,6 @@
   }
   function setTampilan(mode, fit) {
     petaAktif = mode === 'peta';
-    $('#table-wrap').hidden = petaAktif;
     $('#map-wrap').hidden = !petaAktif;
     $('#count').hidden = petaAktif;
     $('#kat-tabs').hidden = petaAktif;
@@ -374,6 +530,7 @@
     $('#tb-tabel').setAttribute('aria-pressed', !petaAktif);
     $('#tb-peta').setAttribute('aria-pressed', petaAktif);
     try { sessionStorage.setItem('aset-tampilan', mode); } catch (e) {}
+    aturWadahTabel();
     if (!petaAktif) {
       judulKategori(); ringkasKategori();
       return;
@@ -446,21 +603,9 @@
     var li = function (arr) { return arr.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join(''); };
     var main =
       '<div class="sec"><h3>Status</h3><p class="note">' + esc(a.ringkasan) + '</p></div>' +
-      '<div class="sec"><h3>Data aset</h3><dl class="kv">' +
-      '<dt>Kategori</dt><dd>' + esc(KAT[a.kategori] ? KAT[a.kategori].label : a.kategori) + '</dd>' +
-      '<dt>Kode / dokumen</dt><dd>' + (a.kode_list.length > 1 ? '<div class="codes">' + a.kode_list.map(function (k) { return '<span>' + k + '</span>'; }).join('') + '</div>' : esc(a.kode)) + '</dd>' +
-      '<dt>Jenis aset</dt><dd>' + esc(a.jenis) + '</dd>' +
-      '<dt>Status</dt><dd>' + status(a) + '</dd>' +
-      '<dt>Alamat</dt><dd>' + esc(a.alamat) + '</dd>' +
-      '<dt>Kabupaten/Kota</dt><dd>' + esc(a.kabupaten) + '</dd>' +
-      '<dt>Provinsi</dt><dd>' + esc(a.provinsi) + '</dd>' +
-      '<dt>Luas tanah</dt><dd>' + esc(clean(a.luas_tanah)) + '</dd>' +
-      '<dt>Luas bangunan</dt><dd>' + esc(clean(a.luas_bangunan)) + '</dd>' +
-      '<dt>NOP</dt><dd>' + esc(clean(a.nop)) + '</dd>' +
-      '<dt>Waker</dt><dd>' + esc(clean(a.waker)) + '</dd>' +
-      (a.tambahan || []).map(function (t) { return '<dt>' + esc(t[0]) + '</dt><dd>' + esc(t[1]) + '</dd>'; }).join('') +
-      '<dt>Koordinat</dt><dd>' + ((a.perkiraan || a.lat == null) ? '<span class="tag-warn">Belum tersedia</span>' : (+a.lat).toFixed(6) + ', ' + (+a.lng).toFixed(6)) + '</dd>' +
-      '</dl>' +
+      '<div class="sec"><div class="sec-head"><h3>Data aset</h3>' +
+      '<button type="button" class="upd-ubah" id="data-ubah" hidden>Ubah data aset</button></div>' +
+      '<div id="data-box"></div>' +
       '<div class="nilai" id="nilai">' +
       '<h4>Penilaian aset</h4>' +
       '<p class="nilai-info" id="nilai-info"></p>' +
@@ -498,13 +643,19 @@
       '<button type="button" class="upd-simpan" id="fto-unggah">Unggah foto</button>' +
       '<p class="upd-pesan" id="fto-pesan" hidden></p></div></div>' +
       (a.lat == null ? '<div class="sec"><h3>Lokasi</h3><p class="cap">Titik koordinat belum tersedia.</p></div>' : '<div class="sec"><h3>Lokasi</h3><div id="mini-map"></div><div class="map-links">' +
-      (a.perkiraan ? '<span>Perkiraan lokasi dari alamat, belum titik GPS.</span>' : '<span>Titik GPS dari dokumen.</span>') +
+      (a.perkiraan ? '<span>Perkiraan lokasi dari alamat, belum titik GPS.</span>'
+        : (a.ubah && (a.ubah.lat || a.ubah.lng) ? '<span>Titik hasil perbaikan lewat situs.</span>' : '<span>Titik GPS dari dokumen.</span>')) +
       '<a href="' + gmaps + '" target="_blank" rel="noopener">Buka di Google Maps ↗</a></div></div>');
 
     $('#detail').innerHTML =
-      '<div class="d-top"><div class="a-code">' + esc(a.kode) + '</div><h2>' + esc(a.nama) + '</h2>' +
+      '<div class="d-top' + (a.tahap === 'selesai' ? ' d-done' : '') + '">' +
+      '<div class="d-teks"><div class="a-code">' + esc(a.kode) + '</div><h2>' + esc(a.nama) + '</h2>' +
       '<p>' + esc(a.alamat) + ', ' + esc(a.kabupaten) + ', ' + esc(a.provinsi) + '</p>' + status(a) + '</div>' +
+      '<div class="d-tahap" id="d-tahap"></div></div>' +
+      '<div id="d-selesai"></div>' +
       '<div class="d-grid"><div class="panel">' + main + '</div><aside class="aside panel">' + aside + '</aside></div>';
+    gambarTahap(a);
+    gambarDataAset(a, false);
     hydrateImages($('#detail'));
     buildMap(a);
     siapkanNilai(a);
@@ -712,6 +863,201 @@
     }
   });
 
+
+
+  /* ---------- Tahap penyelesaian ---------- */
+  function gambarTahap(a) {
+    var el = $('#d-tahap'); if (!el) return;
+    var boleh = bisaUbah(), sel = a.tahap === 'selesai';
+    el.innerHTML = '<span class="tahap-label">Tahap penyelesaian</span>' +
+      (boleh
+        ? '<div class="tahap-seg" role="group" aria-label="Tahap penyelesaian">' +
+          '<button type="button" class="tahap-btn' + (sel ? '' : ' on') + '" data-t="belum">Belum selesai</button>' +
+          '<button type="button" class="tahap-btn ok' + (sel ? ' on' : '') + '" data-t="selesai">Selesai</button></div>'
+        : '<span class="tahap-chip ' + (sel ? 'ok' : 'belum') + '">' + (sel ? 'Selesai' : 'Belum selesai') + '</span>');
+    gambarSelesai(a);
+  }
+  function gambarSelesai(a) {
+    var el = $('#d-selesai'); if (!el) return;
+    if (a.tahap !== 'selesai') { el.innerHTML = ''; el.hidden = true; return; }
+    el.hidden = false;
+    var boleh = bisaUbah();
+    el.innerHTML = '<div class="sel-strip">' +
+      '<div class="sel-kepala"><span class="tahap-chip ok">Selesai</span>' +
+      '<span class="sel-meta">' + esc((a.selesaiW ? 'Ditandai ' + tglIndo(a.selesaiW) : '') + (a.selesaiP ? ' oleh ' + a.selesaiP : '')) + '</span></div>' +
+      (boleh
+        ? '<label class="nilai-f sel-f"><span>Bentuk penyelesaian</span>' +
+          '<input id="sel-bentuk" maxlength="200" autocomplete="off" placeholder="Contoh: laku lelang 12 November 2026, risalah no. 123" value="' + esc(a.bentuk) + '"></label>' +
+          '<div class="nilai-aksi"><input id="sel-nama" maxlength="60" autocomplete="off" placeholder="Nama pengisi (opsional)" value="' + esc(a.selesaiP) + '">' +
+          '<button type="button" class="upd-simpan" id="sel-simpan">Simpan keterangan</button></div>' +
+          '<p class="upd-pesan" id="sel-pesan" hidden></p>'
+        : '<div class="sel-baca"><span>Bentuk penyelesaian</span><p>' + (a.bentuk ? esc(a.bentuk) : 'Belum diisi.') + '</p></div>') +
+      '</div>';
+  }
+  function setTahap(a, t) {
+    if (t === a.tahap) return;
+    if (t === 'belum' && !confirm('Kembalikan aset ini ke tabel ' + (KAT[a.kategori] ? KAT[a.kategori].label : a.kategori) + '?')) return;
+    var tombol = document.querySelectorAll('#d-tahap .tahap-btn');
+    Array.prototype.forEach.call(tombol, function (b) { b.disabled = true; });
+    tulisIndeks(a, t === 'selesai'
+      ? { t: 'selesai', w: new Date().toISOString() }
+      : { t: 'belum', b: '', w: '', p: '' })
+      .then(function () {
+        var top = document.querySelector('.d-top');
+        if (top) top.classList.toggle('d-done', a.tahap === 'selesai');
+        gambarTahap(a);
+        setKategori(a.tahap === 'selesai' ? SEL : a.kategori, true);
+      })
+      .catch(function (err) {
+        Array.prototype.forEach.call(tombol, function (b) { b.disabled = false; });
+        alert('Gagal menyimpan tahap penyelesaian. ' + (err.message || ''));
+      });
+  }
+
+  /* ---------- Data aset: tampilan dan formulir ubah ---------- */
+  var FIELD = [
+    ['ringkasan', 'Ringkasan status', 'area', 3],
+    ['kode_list', 'Kode / dokumen', 'baris', 3],
+    ['jenis', 'Jenis aset', 'teks'],
+    ['status', 'Status', 'status'],
+    ['alamat', 'Alamat', 'area', 2],
+    ['kabupaten', 'Kabupaten/Kota', 'teks'],
+    ['provinsi', 'Provinsi', 'teks'],
+    ['luas_tanah', 'Luas tanah', 'teks'],
+    ['luas_bangunan', 'Luas bangunan', 'teks'],
+    ['nop', 'NOP', 'teks'],
+    ['waker', 'Waker', 'teks'],
+    ['lat', 'Lintang (latitude)', 'teks'],
+    ['lng', 'Bujur (longitude)', 'teks'],
+    ['dokumen', 'Dokumen kepemilikan', 'baris', 4]
+  ];
+  function tandaUbah(a, k) {
+    return a.ubah && a.ubah[k] ? ' <span class="ubah-tag" title="Diubah dari isi dokumen profil">diubah</span>' : '';
+  }
+  function teksField(a, k, jenis) {
+    var v = a[k];
+    if (jenis === 'baris') return (v || []).join('\n');
+    if (v == null) return '';
+    return String(v);
+  }
+  function gambarDataAset(a, formulir) {
+    var box = $('#data-box'); if (!box) return;
+    var tombol = $('#data-ubah');
+    if (tombol) { tombol.hidden = !bisaUbah(); tombol.textContent = formulir ? 'Batal' : 'Ubah data aset'; }
+    if (formulir) { box.innerHTML = formDataAset(a); return; }
+    box.innerHTML = '<dl class="kv">' +
+      '<dt>Kategori</dt><dd>' + esc(KAT[a.kategori] ? KAT[a.kategori].label : a.kategori) + '</dd>' +
+      '<dt>Kode / dokumen</dt><dd>' + (a.kode_list.length > 1
+        ? '<div class="codes">' + a.kode_list.map(function (k) { return '<span>' + esc(k) + '</span>'; }).join('') + '</div>'
+        : esc(a.kode)) + tandaUbah(a, 'kode_list') + '</dd>' +
+      '<dt>Jenis aset</dt><dd>' + esc(a.jenis) + tandaUbah(a, 'jenis') + '</dd>' +
+      '<dt>Status</dt><dd>' + status(a) + tandaUbah(a, 'status') + '</dd>' +
+      '<dt>Alamat</dt><dd>' + esc(a.alamat) + tandaUbah(a, 'alamat') + '</dd>' +
+      '<dt>Kabupaten/Kota</dt><dd>' + esc(a.kabupaten) + tandaUbah(a, 'kabupaten') + '</dd>' +
+      '<dt>Provinsi</dt><dd>' + esc(a.provinsi) + tandaUbah(a, 'provinsi') + '</dd>' +
+      '<dt>Luas tanah</dt><dd>' + esc(clean(a.luas_tanah)) + tandaUbah(a, 'luas_tanah') + '</dd>' +
+      '<dt>Luas bangunan</dt><dd>' + esc(clean(a.luas_bangunan)) + tandaUbah(a, 'luas_bangunan') + '</dd>' +
+      '<dt>NOP</dt><dd>' + esc(clean(a.nop)) + tandaUbah(a, 'nop') + '</dd>' +
+      '<dt>Waker</dt><dd>' + esc(clean(a.waker)) + tandaUbah(a, 'waker') + '</dd>' +
+      (a.tambahan || []).map(function (t) { return '<dt>' + esc(t[0]) + '</dt><dd>' + esc(t[1]) + '</dd>'; }).join('') +
+      '<dt>Koordinat</dt><dd>' + ((a.perkiraan || a.lat == null)
+        ? '<span class="tag-warn">Belum tersedia</span>'
+        : (+a.lat).toFixed(6) + ', ' + (+a.lng).toFixed(6)) +
+      tandaUbah(a, 'lat') + '</dd>' +
+      '</dl>';
+  }
+  function formDataAset(a) {
+    var sts = [];
+    ALL.forEach(function (x) { if (x.status && sts.indexOf(x.status) < 0) sts.push(x.status); });
+    var isi = FIELD.map(function (f) {
+      var k = f[0], label = f[1], jenis = f[2], baris = f[3] || 3;
+      var v = esc(teksField(a, k, jenis));
+      var kendali = jenis === 'area' || jenis === 'baris'
+        ? '<textarea id="df-' + k + '" rows="' + baris + '" data-k="' + k + '">' + v + '</textarea>'
+        : '<input id="df-' + k + '" data-k="' + k + '" autocomplete="off"' +
+          (jenis === 'status' ? ' list="daftar-status"' : '') + ' value="' + v + '">';
+      return '<label class="df' + (jenis === 'area' || jenis === 'baris' ? ' df-lebar' : '') + '">' +
+        '<span>' + esc(label) + (a.ubah && a.ubah[k] ? ' <span class="ubah-tag">diubah</span>' : '') +
+        '<button type="button" class="df-pulih" data-k="' + k + '" title="Kembalikan ke isi dokumen profil">kembalikan</button></span>' +
+        kendali + '</label>';
+    }).join('');
+    return '<div class="df-form" id="df-form">' +
+      '<p class="df-info">Nama aset dan kategori tidak dapat diubah. Kolom yang dikosongkan akan kembali ke isi dokumen profil.</p>' +
+      '<datalist id="daftar-status">' + sts.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
+      '<div class="df-grid">' + isi + '</div>' +
+      '<div class="nilai-aksi"><input id="df-nama" maxlength="60" autocomplete="off" placeholder="Nama pengubah (opsional)">' +
+      '<button type="button" class="upd-simpan" id="df-simpan">Simpan perubahan</button>' +
+      '<button type="button" class="upd-batal" id="df-batal">Batal</button></div>' +
+      '<p class="upd-pesan" id="df-pesan" hidden></p></div>';
+  }
+  function kumpulkanField(a) {
+    var f = {}, sama = function (x, y) { return String(x == null ? '' : x) === String(y == null ? '' : y); };
+    FIELD.forEach(function (fd) {
+      var k = fd[0], jenis = fd[2], el = $('#df-' + k);
+      if (!el) return;
+      var v = el.value.trim();
+      if (jenis === 'baris') {
+        var arr = v.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (arr.join('\n') !== (a._asli[k] || []).join('\n') && arr.length) f[k] = arr;
+        return;
+      }
+      if (k === 'lat' || k === 'lng') {
+        var n = parseFloat(v.replace(',', '.'));
+        if (v === '' || isNaN(n)) return;
+        if (a._asli[k] == null || Math.abs(n - parseFloat(a._asli[k])) > 1e-9) f[k] = n;
+        return;
+      }
+      if (v && !sama(v, a._asli[k])) f[k] = v;
+    });
+    return f;
+  }
+  function simpanDataAset(a) {
+    var btn = $('#df-simpan'), batal = $('#df-batal');
+    var f = kumpulkanField(a);
+    if ((f.lat === undefined) !== (f.lng === undefined) && (a._asli.lat == null || a._asli.lng == null)) {
+      pesan('Lintang dan bujur harus diisi dua-duanya.', 'err', '#df-pesan'); return;
+    }
+    btn.disabled = true; batal.disabled = true; btn.textContent = 'Menyimpan…';
+    pesan('', '', '#df-pesan');
+    tulisIndeks(a, { f: f }).then(function () {
+      renderDetail(a);
+      renderList();
+      pesan('Perubahan data aset tersimpan.', 'ok', '#df-pesan');
+    }).catch(function (err) {
+      btn.disabled = false; batal.disabled = false; btn.textContent = 'Simpan perubahan';
+      pesan('Gagal menyimpan. ' + (err.message || ''), 'err', '#df-pesan');
+    });
+  }
+
+  $('#detail').addEventListener('click', function (e) {
+    var a = cur; if (!a) return;
+    var t = e.target.closest('.tahap-btn');
+    if (t) { setTahap(a, t.dataset.t); return; }
+    if (e.target.closest('#sel-simpan')) {
+      var b = $('#sel-simpan');
+      b.disabled = true; b.textContent = 'Menyimpan…'; pesan('', '', '#sel-pesan');
+      tulisIndeks(a, { b: $('#sel-bentuk').value.trim(), p: $('#sel-nama').value.trim() })
+        .then(function () { gambarSelesai(a); renderList(); pesan('Keterangan tersimpan.', 'ok', '#sel-pesan'); })
+        .catch(function (err) {
+          b.disabled = false; b.textContent = 'Simpan keterangan';
+          pesan('Gagal menyimpan. ' + (err.message || ''), 'err', '#sel-pesan');
+        });
+      return;
+    }
+    if (e.target.closest('#data-ubah')) { gambarDataAset(a, !$('#df-form')); return; }
+    if (e.target.closest('#df-batal')) { gambarDataAset(a, false); return; }
+    if (e.target.closest('#df-simpan')) { simpanDataAset(a); return; }
+    var pulih = e.target.closest('.df-pulih');
+    if (pulih) {
+      var k = pulih.dataset.k, fd = FIELD.filter(function (x) { return x[0] === k; })[0];
+      var el = $('#df-' + k);
+      if (el && fd) {
+        var v = a._asli[k];
+        el.value = fd[2] === 'baris' ? (v || []).join('\n') : (v == null ? '' : String(v));
+        el.focus();
+      }
+    }
+  });
 
   /* ---------- Penilaian aset: Nilai Aset, Nomor Dokumen, Tanggal ---------- */
   var nilaiRec = null;
@@ -948,10 +1294,16 @@
 
   function boot() {
     aturTombolMode();
-    route();
-    var simpan = null;
-    try { simpan = sessionStorage.getItem('aset-tampilan'); } catch (e) {}
-    setTampilan(simpan === 'tabel' ? 'tabel' : 'peta');
+    muatIndeks().then(function () {
+      route();
+      var simpan = null;
+      try { simpan = sessionStorage.getItem('aset-tampilan'); } catch (e) {}
+      setTampilan(simpan === 'tabel' ? 'tabel' : 'peta');
+      if (idxGagal) {
+        var c = $('#count');
+        if (c) c.innerHTML = '<span class="tag-warn">Tahap penyelesaian gagal dimuat</span> ' + esc(idxGagal.message || '');
+      }
+    });
   }
   boot();
 })();

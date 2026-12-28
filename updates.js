@@ -247,6 +247,23 @@
         lsTulis(lsKey, all);
         return Promise.resolve();
       },
+      /* ganti baris yang cocok dengan satu baris baru, sekali tulis */
+      ganti: function (asetId, cocok, dataBaru) {
+        var waktu = new Date().toISOString();
+        if (MODE === 'github') {
+          var rid = idBaru();
+          return ghUbah(jalur(asetId), 'Perbarui ' + nama + ' ' + asetId, function (rows) {
+            rows = rows.filter(function (r) { return !cocok(r.data || {}); });
+            if (dataBaru) rows.push({ id: rid, created_at: waktu, data: dataBaru });
+            return rows;
+          });
+        }
+        var self = this;
+        return self.list(asetId).then(function (rows) {
+          var buang = rows.filter(function (r) { return cocok(r.data || {}); }).map(function (r) { return r.id; });
+          return buang.length ? self.delBanyak(asetId, buang) : null;
+        }).then(function () { return dataBaru ? self.add(asetId, dataBaru) : null; });
+      },
       delBanyak: function (asetId, ids) {
         if (MODE === 'github') {
           return ghUbah(jalur(asetId), 'Hapus beberapa ' + nama + ' ' + asetId, function (rows) {
