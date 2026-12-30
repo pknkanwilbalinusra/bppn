@@ -26,7 +26,9 @@
     var x = IDX[a.id] || {}, f = x.f || {};
     var bawaan = a.tahap_awal === 'selesai' ? 'selesai' : 'belum';
     a.tahap = (x.t ? x.t : bawaan) === 'selesai' ? 'selesai' : 'belum';
-    a.bentuk = x.b || ''; a.selesaiW = x.w || ''; a.selesaiP = x.p || '';
+    a.bentuk = x.b || a.bentuk_awal || '';
+    a.selesaiW = x.w || a.selesai_awal || '';
+    a.selesaiP = x.p || '';
     a.ubah = {};
     UBAH_FIELD.forEach(function (k) {
       if (f[k] !== undefined && f[k] !== null && f[k] !== '') { a[k] = f[k]; a.ubah[k] = true; }
@@ -54,15 +56,15 @@
   /* simpan satu baris indeks untuk satu aset */
   function tulisIndeks(a, ubahan) {
     var x = IDX[a.id] || {};
+    var bawaan = a.tahap_awal === 'selesai' ? 'selesai' : 'belum';
     var baru = {
       k: 'aset', id: a.id,
-      t: ubahan.t !== undefined ? ubahan.t : (x.t || 'belum'),
+      t: ubahan.t !== undefined ? ubahan.t : (x.t || bawaan),
       b: ubahan.b !== undefined ? ubahan.b : (x.b || ''),
       w: ubahan.w !== undefined ? ubahan.w : (x.w || ''),
       p: ubahan.p !== undefined ? ubahan.p : (x.p || ''),
       f: ubahan.f !== undefined ? ubahan.f : (x.f || {})
     };
-    var bawaan = a.tahap_awal === 'selesai' ? 'selesai' : 'belum';
     var kosong = baru.t === bawaan && !baru.b && !Object.keys(baru.f).length;
     return window.ASET_UPDATES.ganti('_index',
       function (d) { return d && d.k === 'aset' && d.id === a.id; },
@@ -90,6 +92,7 @@
     'AYDA': '#7c3aed',
     'Eks BHS': '#0f766e',
     'Perjanjian No. 131/2004': '#b45309',
+    'Laku Lelang': '#047857',
     'Tanpa Keterangan': '#5b6472',
     'Pemantapan BMD': '#15803D',
     'Pemantapan BMN': '#1d4ed8',
@@ -884,7 +887,7 @@
     var boleh = bisaUbah();
     el.innerHTML = '<div class="sel-strip">' +
       '<div class="sel-kepala"><span class="tahap-chip ok">Selesai</span>' +
-      '<span class="sel-meta">' + esc((a.selesaiW ? 'Ditandai ' + tglIndo(a.selesaiW) : '') + (a.selesaiP ? ' oleh ' + a.selesaiP : '')) + '</span></div>' +
+      '<span class="sel-meta">' + esc(labelSelesai(a)) + '</span></div>' +
       (boleh
         ? '<label class="nilai-f sel-f"><span>Bentuk penyelesaian</span>' +
           '<input id="sel-bentuk" maxlength="200" autocomplete="off" placeholder="Contoh: laku lelang 12 November 2026, risalah no. 123" value="' + esc(a.bentuk) + '"></label>' +
@@ -893,6 +896,13 @@
           '<p class="upd-pesan" id="sel-pesan" hidden></p>'
         : '<div class="sel-baca"><span>Bentuk penyelesaian</span><p>' + (a.bentuk ? esc(a.bentuk) : 'Belum diisi.') + '</p></div>') +
       '</div>';
+  }
+  function labelSelesai(a) {
+    if (!a.selesaiW) return a.selesaiP ? 'Diisi oleh ' + a.selesaiP : '';
+    var dok = !(IDX[a.id] || {}).w && a.selesai_awal;
+    var tgl = tglIndo(a.selesaiW);
+    if (dok || /^\d{4}-\d{2}-\d{2}$/.test(a.selesaiW)) tgl = tgl.split(',')[0];
+    return (dok ? 'Selesai ' : 'Ditandai ') + tgl + (a.selesaiP ? ' oleh ' + a.selesaiP : '');
   }
   function setTahap(a, t) {
     if (t === a.tahap) return;
