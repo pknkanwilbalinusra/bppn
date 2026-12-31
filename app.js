@@ -653,7 +653,11 @@
     $('#detail').innerHTML =
       '<div class="d-top' + (a.tahap === 'selesai' ? ' d-done' : '') + '">' +
       '<div class="d-teks"><div class="a-code">' + esc(a.kode) + '</div><h2>' + esc(a.nama) + '</h2>' +
-      '<p>' + esc(a.alamat) + ', ' + esc(a.kabupaten) + ', ' + esc(a.provinsi) + '</p>' + status(a) + '</div>' +
+      '<p>' + esc(a.alamat) + ', ' + esc(a.kabupaten) + ', ' + esc(a.provinsi) + '</p>' + status(a) +
+      '<div class="res-bar"><span class="res-lbl">Unduh resume aset:</span>' +
+      '<button type="button" class="res-btn" id="res-docx">Word (.docx)</button>' +
+      '<button type="button" class="res-btn" id="res-pdf">PDF</button>' +
+      '<span class="res-pesan" id="res-pesan"></span></div></div>' +
       '<div class="d-tahap" id="d-tahap"></div></div>' +
       '<div id="d-selesai"></div>' +
       '<div class="d-grid"><div class="panel">' + main + '</div><aside class="aside panel">' + aside + '</aside></div>';
@@ -664,6 +668,113 @@
     siapkanNilai(a);
     siapkanCatatan(a);
     siapkanFoto(a);
+    siapkanResume(a);
+  }
+
+  /* ---------- Unduh resume satu aset (Word / PDF) ---------- */
+  function resumePesan(t, jenis) {
+    var el = $('#res-pesan'); if (!el) return;
+    el.textContent = t || '';
+    el.className = 'res-pesan' + (jenis ? ' ' + jenis : '');
+  }
+  function fotoUntukResume(perluBytes) {
+    /* Ambil setiap foto yang tampil: alamatnya, ukurannya, dan (untuk Word) isinya. */
+    return Promise.all(FOTO.map(function (f) {
+      return fotoUrl(f).then(function (u) {
+        var ukur = new Promise(function (res) {
+          var im = new Image();
+          im.onload = function () { res({ w: im.naturalWidth, h: im.naturalHeight }); };
+          im.onerror = function () { res({ w: 0, h: 0 }); };
+          im.src = u;
+        });
+        var isi = perluBytes
+          ? fetch(u).then(function (r) { return r.blob(); }).then(function (b) {
+              return b.arrayBuffer().then(function (ab) {
+                return { bytes: new Uint8Array(ab), mime: b.type || 'image/jpeg' };
+              });
+            })
+          : Promise.resolve({});
+        return Promise.all([ukur, isi]).then(function (r) {
+          return { url: u, ket: f.caption || '', w: r[0].w, h: r[0].h,
+                   bytes: r[1].bytes, mime: r[1].mime };
+        });
+      }).catch(function () { return null; });
+    })).then(function (xs) { return xs.filter(Boolean); });
+  }
+  function kumpulkanResume(a, foto) {
+    var data = [];
+    var tambah = function (l, v) { v = String(v == null ? '' : v).trim();
+      if (v && v !== '-' && v !== '–') data.push([l, v]); };
+    tambah('Kategori', KAT[a.kategori] ? KAT[a.kategori].label : a.kategori);
+    tambah('Kode / dokumen', (a.kode_list || []).join('; ') || a.kode);
+    tambah('Jenis aset', a.jenis);
+    tambah('Status', a.status);
+    tambah('Alamat', a.alamat);
+    tambah('Kabupaten/Kota', a.kabupaten);
+    tambah('Provinsi', a.provinsi);
+    tambah('Luas tanah', a.luas_tanah);
+    tambah('Luas bangunan', a.luas_bangunan);
+    tambah('NOP', a.nop);
+    tambah('Waker', a.waker);
+    (a.tambahan || []).forEach(function (t) { tambah(t[0], t[1]); });
+
+    var nd = (nilaiRec && nilaiRec.data) || {}, nilai = [];
+    if (nd.n) nilai.push(['Nilai aset', nd.n]);
+    if (nd.d) nilai.push(['Nomor dokumen penilaian', nd.d]);
+    if (nd.g) nilai.push(['Tanggal penilaian', tglPanjang(nd.g)]);
+    if (nilai.length && (nd.w || nilaiRec)) {
+      nilai.push(['Diisi', tglIndo(nd.w || nilaiRec.created_at) + (nd.p ? ' oleh ' + nd.p : '')]);
+    }
+
+    var koordinat = '';
+    if (a.lat != null && !a.perkiraan) koordinat = (+a.lat).toFixed(6) + ', ' + (+a.lng).toFixed(6);
+    else if (a.lat != null) koordinat = (+a.lat).toFixed(6) + ', ' + (+a.lng).toFixed(6) + ' (perkiraan dari alamat)';
+
+    var sekarang = new Date();
+    return {
+      id: a.id, kode: a.kode, nama: a.nama, alamat: a.alamat,
+      wilayah: [a.kabupaten, a.provinsi].filter(Boolean).join(', '),
+      status: a.status, ringkasan: a.ringkasan,
+      selesai: a.tahap === 'selesai'
+        ? [a.bentuk || 'Penyelesaian aset', a.selesaiW ? tglPanjang(String(a.selesaiW).slice(0, 10)) : ''].filter(Boolean).join(', ')
+        : '',
+      data: data, nilai: nilai, dokumen: (a.dokumen || []).slice(),
+      catatan: catRows.map(function (it) { return { teks: it.teks, meta: metaCatatan(it) }; }),
+      koordinat: koordinat,
+      maps: a.lat == null ? '' : 'https://www.google.com/maps?q=' + a.lat + ',' + a.lng,
+      foto: foto,
+      dibuat: sekarang.getDate() + ' ' + BULAN[sekarang.getMonth()] + ' ' + sekarang.getFullYear(),
+    };
+  }
+  function siapkanResume(a) {
+    var bd = $('#res-docx'), bp = $('#res-pdf');
+    if (!bd || !bp) return;
+    if (!window.ASET_RESUME) {
+      bd.disabled = bp.disabled = true;
+      resumePesan('Fitur resume belum tersedia.', 'galat');
+      return;
+    }
+    resumePesan('');
+    var jalan = function (tombol, fn, perluBytes, sedang) {
+      tombol.onclick = function () {
+        bd.disabled = bp.disabled = true;
+        resumePesan(sedang);
+        fotoUntukResume(perluBytes)
+          .then(function (foto) { return fn(kumpulkanResume(a, foto)); })
+          .then(function () { resumePesan('Selesai.', 'oke'); })
+          .catch(function (e) { resumePesan(e && e.message ? e.message : 'Gagal membuat resume.', 'galat'); })
+          .then(function () {
+            bd.disabled = bp.disabled = false;
+            setTimeout(function () { if ($('#res-pesan') && $('#res-pesan').className.indexOf('oke') > -1) resumePesan(''); }, 4000);
+          });
+      };
+    };
+    jalan(bd, function (d) {
+      window.ASET_RESUME._unduh(window.ASET_RESUME.docx(d), window.ASET_RESUME._namaBerkas(d, 'docx'));
+    }, true, 'Menyiapkan berkas Word…');
+    jalan(bp, function (d) {
+      return window.ASET_RESUME.cetak(d);
+    }, false, 'Membuka tampilan cetak… pilih "Simpan sebagai PDF".');
   }
   /* Foto terenkripsi dibuka lewat SECURE_IMG (gate.js); tanpa gate, pakai alamat biasa */
   function imgUrl(path) { return window.SECURE_IMG ? window.SECURE_IMG(path) : Promise.resolve(path); }

@@ -454,3 +454,18 @@ td .kosong{color:var(--muted);font-style:italic}
 .sel-tabel h3 span{font-size:13.5px;font-weight:600;color:var(--muted)}
 .sel-tabel .table-wrap{margin:0}
 .sel-kosong{margin:0;padding:16px 18px;background:var(--card);border:1px dashed var(--line);border-radius:var(--radius);font-size:14.5px;color:var(--muted)}
+
+
+/* ---------- Unduh resume aset ---------- */
+.res-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0 0}
+.res-lbl{font-size:13.5px;color:var(--ink-2);font-weight:600}
+.res-btn{font:inherit;font-size:13.5px;font-weight:700;color:var(--navy);background:#fff;
+  border:1.5px solid var(--navy-line);border-radius:9px;padding:7px 14px;cursor:pointer;
+  transition:background .15s,border-color .15s,color .15s}
+.res-btn:hover:not(:disabled){background:var(--gold);border-color:var(--gold);color:var(--navy-2)}
+.res-btn:focus-visible{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px rgba(41,22,111,.14)}
+.res-btn:disabled{opacity:.55;cursor:default}
+.res-pesan{font-size:13px;color:var(--muted)}
+.res-pesan.oke{color:#1A7F4B;font-weight:600}
+.res-pesan.galat{color:#B3261E;font-weight:600}
+@media print{.res-bar{display:none}}
